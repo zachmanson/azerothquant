@@ -174,12 +174,27 @@ local function itemInfo(itemID)
   return Scan.fromGetItemInfo(getItemInfo(itemID))
 end
 
+-- Asks the game to load each item that had no Vendor Price at save, and fills the price into
+-- the saved Scan as it loads (#245). Nothing waits on it: the Scan is already saved, and
+-- what loads before the next /reload reaches the Brain with it.
+local function fillVendorPricesLate(scan, itemIDs)
+  for _, itemID in ipairs(itemIDs) do
+    local item = Item:CreateFromItemID(itemID)
+    -- pcall: an item the client says doesn't exist errors here; it just stays missing. Unlike
+    -- rereadDropped's, this callback can't lose a Scan, so one swallowed with it costs nothing.
+    pcall(item.ContinueOnItemLoad, item, function()
+      Scan.fillVendorPrice(scan, itemID, sellPrice(itemID))
+    end)
+  end
+end
+
 -- rereadNote: "re-read N of M dropped rows in X s", or nil when the main read dropped none.
 local function finish(rows, rereadNote)
   cancel(noResponseTimer)
   pending.readAt = GetServerTime()
-  local scan = Scan.build(pending, rows, UnitName("player"), sellPrice, itemInfo)
+  local scan, missingVendorPrices = Scan.build(pending, rows, UnitName("player"), sellPrice, itemInfo)
   table.insert(db.scans, scan)
+  fillVendorPricesLate(scan, missingVendorPrices)
   db.nextScanId = db.nextScanId + 1
   pending, reading = nil, false
   refreshButton()

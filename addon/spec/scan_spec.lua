@@ -248,6 +248,45 @@ describe("Scan.build", function()
     assert.are.equal(1, scan.vendorPricesMissing)
   end)
 
+  it("hands back the items whose Vendor Price hadn't loaded, once each", function()
+    local rows = { row(), row({ link = NATURE_PROT }), row({ link = NATURE_PROT }) }
+
+    local _, missing = Scan.build(REQUEST, rows, "Kash", function(itemID)
+      return itemID == 2680 and 11 or nil
+    end)
+
+    assert.are.same({ 9768 }, missing)
+  end)
+
+  it("fills in a Vendor Price that loads after the Scan is saved (#245)", function()
+    -- A changed Vendor Price never reaches the Brain if the item is unloaded at every save.
+    local rows = { row(), row({ link = NATURE_PROT }) }
+    local scan = Scan.build(REQUEST, rows, "Kash", function(itemID)
+      return itemID == 2680 and 11 or nil
+    end)
+
+    assert.is_true(Scan.fillVendorPrice(scan, 9768, 5000))
+
+    assert.are.same({ [2680] = 11, [9768] = 5000 }, scan.vendorPrices)
+    assert.are.equal(0, scan.vendorPricesMissing)
+  end)
+
+  it("fills in neither a price read at save nor a price that's still missing", function()
+    local rows = { row(), row({ link = NATURE_PROT }) }
+    local scan = Scan.build(REQUEST, rows, "Kash", function(itemID)
+      return itemID == 2680 and 11 or nil
+    end)
+
+    assert.is_false(Scan.fillVendorPrice(scan, 2680, 99))
+    assert.is_false(Scan.fillVendorPrice(scan, 9768, nil))
+    -- Filled once, so a second load doesn't count it twice.
+    Scan.fillVendorPrice(scan, 9768, 5000)
+    assert.is_false(Scan.fillVendorPrice(scan, 9768, 5000))
+
+    assert.are.same({ [2680] = 11, [9768] = 5000 }, scan.vendorPrices)
+    assert.are.equal(0, scan.vendorPricesMissing)
+  end)
+
   it("records the Item Info of each distinct armor or weapon that could be Disenchanted", function()
     -- #76: GetItemInfo's quality, itemLevel, classID and equipLoc, by itemID.
     local infos = {

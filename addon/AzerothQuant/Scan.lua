@@ -82,6 +82,8 @@ end
 -- into one string, packedListings = "itemString,quantity,buyout,timeLeft;..." (#144): one
 -- string per Scan instead of ~58k tables makes the file ~4x smaller and the Brain's parse
 -- ~50x faster. Item strings have no commas or semicolons; names can, so own rows stay tables.
+-- Also returns the itemIDs whose Vendor Price hadn't loaded, once each, for
+-- Scan.fillVendorPrice to fill in as they load (#245). Not stored: ~5k of them a Scan.
 function Scan.build(request, rows, playerName, sellPrice, itemInfo)
   -- The player's own rows, as tables. Everyone else's go in packed (#144).
   local listings, packed = {}, {}
@@ -93,6 +95,7 @@ function Scan.build(request, rows, playerName, sellPrice, itemInfo)
   -- 0 means a vendor won't buy it; the Brain decides what that means.
   local vendorPrices, looked = {}, {}
   local vendorPricesMissing = 0
+  local itemIDsMissingVendorPrice = {}
   local infos, infoLooked = {}, {}
   local itemInfoMissing = 0
   for _, r in ipairs(rows) do
@@ -103,6 +106,7 @@ function Scan.build(request, rows, playerName, sellPrice, itemInfo)
       vendorPrices[itemID] = sellPrice(itemID)
       if vendorPrices[itemID] == nil then
         vendorPricesMissing = vendorPricesMissing + 1
+        itemIDsMissingVendorPrice[#itemIDsMissingVendorPrice + 1] = itemID
       end
     end
     if itemID and itemInfo and not infoLooked[itemID] then
@@ -159,7 +163,21 @@ function Scan.build(request, rows, playerName, sellPrice, itemInfo)
     vendorPricesMissing = vendorPricesMissing,
     itemInfo = infos,
     itemInfoMissing = itemInfoMissing,
-  }
+  }, itemIDsMissingVendorPrice
+end
+
+-- Records a Vendor Price that loaded after the Scan was saved (#245): the item was unloaded at
+-- save, so without this a price Forever changed stays stale in the Brain for as long as the
+-- item keeps missing the save. The saved Scan goes to the Brain at the next /reload, so what
+-- loads before then goes with it. Returns true if it filled one in; a price read at save,
+-- or one still missing (price nil), is left alone.
+function Scan.fillVendorPrice(scan, itemID, price)
+  if price == nil or scan.vendorPrices[itemID] ~= nil then
+    return false
+  end
+  scan.vendorPrices[itemID] = price
+  scan.vendorPricesMissing = scan.vendorPricesMissing - 1
+  return true
 end
 
 -- Tracks the rows the main read dropped, grouped by item, so each item's rows are read again
